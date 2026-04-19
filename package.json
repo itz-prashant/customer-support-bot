@@ -11,5 +11,11 @@
   },
   "peerDependencies": {
     "typescript": "^5"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.1.40",
+    "@langchain/groq": "^1.2.0",
+    "@langchain/langgraph": "^1.2.9",
+    "zod": "^4.3.6"
   }
 }
