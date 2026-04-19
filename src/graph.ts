@@ -1,4 +1,4 @@
-import { START, StateGraph, type GraphNode } from "@langchain/langgraph";
+import { END, START, StateGraph, type ConditionalEdgeRouter, type GraphNode } from "@langchain/langgraph";
 import { State } from "./state";
 import { model } from "./model";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
@@ -30,6 +30,7 @@ Otherwise, respond only with the word "RESPOND".`;
 const categorizationResponse = await model.invoke([
     new SystemMessage(CATEGORIZATION_SYSTEM_PROMPT),
     ...state.messages,
+    supportResponse,
     {
         role: 'user',
         content: CATEGORIZATION_HUMAN_PROMPT
@@ -50,16 +51,53 @@ return {
 }
 };
 
-function marketingSupport(state: typeof State) {
+const marketingSupport: GraphNode<typeof State> = (state) => {
+    console.log('handling by marketing:', )
   return state;
 }
 
-function learningSupport(state: typeof State) {
+const learningSupport: GraphNode<typeof State> = (state) => {
+    console.log('handling by learning:', )
   return state;
+}
+
+const whoIsNext: ConditionalEdgeRouter<typeof State> = (state)=>{
+
+    if(state.nextRepresentative.includes('MARKETING')){
+        return 'marketingSupport'
+    }else if (state.nextRepresentative.includes('LEARNING')){
+        return 'learningSupport'
+    }else if(state.nextRepresentative.includes('RESPOND')){
+        return END
+    }else{
+        return END
+    }
 }
 
 const graph = new StateGraph(State)
   .addNode("frontDeskSupport", frontDeskSupport)
   .addNode("marketingSupport", marketingSupport)
   .addNode("learningSupport", learningSupport)
-  .addEdge(START, "frontDeskSupport");
+  .addEdge('marketingSupport', END)
+  .addEdge('learningSupport', END)
+  .addEdge(START, "frontDeskSupport")
+  .addConditionalEdges("frontDeskSupport", whoIsNext,{
+    marketingSupport: 'marketingSupport',
+    learningSupport: 'learningSupport',
+    [END]: END
+  })
+  .compile()
+
+async function main() {
+    const stream = await graph.stream({
+        messages: new HumanMessage('I have 1 year of experience, whick course is best for me can you recommend?')
+    })
+
+    for await (const value of stream){
+        console.log('___step___')
+        console.log(value)
+        console.log('___step___')
+    }
+}  
+
+main()
