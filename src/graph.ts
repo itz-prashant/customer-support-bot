@@ -1,7 +1,12 @@
 import { END, START, StateGraph, type ConditionalEdgeRouter, type GraphNode } from "@langchain/langgraph";
 import { State } from "./state";
 import { model } from "./model";
-import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { getOffer } from "./tools";
+import { ToolNode } from "@langchain/langgraph/prebuilt";
+
+const marketingTools = [getOffer]
+const marketingToolNode = new ToolNode(marketingTools)
 
 const frontDeskSupport: GraphNode<typeof State> = async (state) => {
   const SYSTEM_PROMPT = `You are frontline support staff for Coder's Gyan, an ed-tech company that helps software developers excel in their careers through practical webdevelopment and Generative AI courses.
@@ -51,9 +56,30 @@ return {
 }
 };
 
-const marketingSupport: GraphNode<typeof State> = (state) => {
-    console.log('handling by marketing:', )
-  return state;
+const marketingSupport: GraphNode<typeof State> = async (state) => {
+  console.log('handling by marketing:', )
+  const llmWithTools = model.bindTools(marketingTools)
+
+  const SYSTEM_PROMPT = `You are part of the Marketing Team at Coder's Gyan, an ed-tech company that helps software developers excel in their careers through practical web development and Generative AI courses.
+You specialize in handling questions about promo codes, discounts, offers, and special campaigns.
+Answer clearly, concisely, and in a friendly manner.
+Politely redirect the student to the correct team for queries outside promotions (course content, learning paths, study strategies).
+Important: Answer only using given context, else say I don't have enough information about it`
+
+let trimmedHistory = state.messages;
+
+if(trimmedHistory.at(-1)?.getType()=== 'ai'){
+    trimmedHistory = trimmedHistory.slice(0, -1)
+}
+
+    const marketingResponse = await llmWithTools.invoke([
+        new SystemMessage(SYSTEM_PROMPT),
+        ...trimmedHistory
+    ])
+
+  return {
+    messages: [marketingResponse]
+  };
 }
 
 const learningSupport: GraphNode<typeof State> = (state) => {
@@ -74,11 +100,22 @@ const whoIsNext: ConditionalEdgeRouter<typeof State> = (state)=>{
     }
 }
 
+const isMarketingTook: ConditionalEdgeRouter<typeof State>= (state)=>{
+    const lastMessage = state.messages[state.messages.length -1] as AIMessage
+
+    if(lastMessage.tool_calls?.length){
+        return 'marketingTools'
+    }
+
+    return END
+}
+
 const graph = new StateGraph(State)
   .addNode("frontDeskSupport", frontDeskSupport)
   .addNode("marketingSupport", marketingSupport)
   .addNode("learningSupport", learningSupport)
-  .addEdge('marketingSupport', END)
+  .addNode('marketingTools', marketingToolNode)
+  .addEdge('marketingTools', 'marketingSupport')
   .addEdge('learningSupport', END)
   .addEdge(START, "frontDeskSupport")
   .addConditionalEdges("frontDeskSupport", whoIsNext,{
@@ -86,11 +123,15 @@ const graph = new StateGraph(State)
     learningSupport: 'learningSupport',
     [END]: END
   })
+  .addConditionalEdges('marketingSupport',isMarketingTook,{
+    marketingTools: 'marketingTools',
+    [END]: END
+  })
   .compile()
 
 async function main() {
     const stream = await graph.stream({
-        messages: new HumanMessage('I have 1 year of experience, whick course is best for me can you recommend?')
+        messages: new HumanMessage('can i get any discount code ?')
     })
 
     for await (const value of stream){
