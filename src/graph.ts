@@ -2,11 +2,14 @@ import { END, START, StateGraph, type ConditionalEdgeRouter, type GraphNode } fr
 import { State } from "./state";
 import { model } from "./model";
 import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
-import { getOffer } from "./tools";
+import { getOffer, kbRetriverTool } from "./tools";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 
 const marketingTools = [getOffer]
 const marketingToolNode = new ToolNode(marketingTools)
+
+const learningTools = [kbRetriverTool]
+const learningToolNode = new ToolNode(learningTools)
 
 const frontDeskSupport: GraphNode<typeof State> = async (state) => {
   const SYSTEM_PROMPT = `You are frontline support staff for Coder's Gyan, an ed-tech company that helps software developers excel in their careers through practical webdevelopment and Generative AI courses.
@@ -82,9 +85,29 @@ if(trimmedHistory.at(-1)?.getType()=== 'ai'){
   };
 }
 
-const learningSupport: GraphNode<typeof State> = (state) => {
-    console.log('handling by learning:', )
-  return state;
+const learningSupport: GraphNode<typeof State> = async (state) => {
+        const SYSTEM_PROMPT = `You are part of the Learning Support Team at Coder's Gyan, an ed-tech company that helps software developers excel in their careers through practical web development and Generative AI courses.
+You assist students with questions about available courses, syllabus coverage, learning paths, and study strategies.
+Keep your answers concise, clear, and supportive. Strictly use information from retrived context for answering queries. If the query is about learning issues, politely redirect the student to the respective team.
+Important: Call retrieve_learning_knowledge_base max 3 times if the tool result is not relevant to original query.`;
+
+let trimmedHistory = state.messages
+
+if(trimmedHistory.at(-1)?.getType() == 'ai'){
+    trimmedHistory = trimmedHistory.slice(0, -1)
+}
+
+const llmWithTools = model.bindTools(learningTools)
+
+const learningResponse = await llmWithTools.invoke([
+        new SystemMessage(SYSTEM_PROMPT),
+        ...trimmedHistory
+    ])
+
+  return {
+    messages: [learningResponse]
+  };
+
 }
 
 const whoIsNext: ConditionalEdgeRouter<typeof State> = (state)=>{
@@ -100,11 +123,21 @@ const whoIsNext: ConditionalEdgeRouter<typeof State> = (state)=>{
     }
 }
 
-const isMarketingTook: ConditionalEdgeRouter<typeof State>= (state)=>{
+const isMarketingTool: ConditionalEdgeRouter<typeof State>= (state)=>{
     const lastMessage = state.messages[state.messages.length -1] as AIMessage
 
     if(lastMessage.tool_calls?.length){
         return 'marketingTools'
+    }
+
+    return END
+}
+
+const isLearningTool: ConditionalEdgeRouter<typeof State>= (state)=>{
+    const lastMessage = state.messages[state.messages.length -1] as AIMessage
+
+    if(lastMessage.tool_calls?.length){
+        return 'learningTools'
     }
 
     return END
@@ -115,23 +148,28 @@ const graph = new StateGraph(State)
   .addNode("marketingSupport", marketingSupport)
   .addNode("learningSupport", learningSupport)
   .addNode('marketingTools', marketingToolNode)
+  .addNode('learningTools', learningToolNode)
   .addEdge('marketingTools', 'marketingSupport')
-  .addEdge('learningSupport', END)
+  .addEdge('learningTools', 'learningSupport')
   .addEdge(START, "frontDeskSupport")
   .addConditionalEdges("frontDeskSupport", whoIsNext,{
     marketingSupport: 'marketingSupport',
     learningSupport: 'learningSupport',
     [END]: END
   })
-  .addConditionalEdges('marketingSupport',isMarketingTook,{
+  .addConditionalEdges('marketingSupport',isMarketingTool,{
     marketingTools: 'marketingTools',
+    [END]: END
+  })
+  .addConditionalEdges('learningSupport', isLearningTool, {
+    learningTools: 'learningTools',
     [END]: END
   })
   .compile()
 
 async function main() {
     const stream = await graph.stream({
-        messages: new HumanMessage('can i get any discount code ?')
+        messages: new HumanMessage('which language the gen ai course is in ?')
     })
 
     for await (const value of stream){
