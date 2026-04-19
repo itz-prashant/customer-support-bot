@@ -1,15 +1,19 @@
-import { END, START, StateGraph, type ConditionalEdgeRouter, type GraphNode } from "@langchain/langgraph";
+import readline from "node:readline/promises"
+import { END, MemorySaver, START, StateGraph, type ConditionalEdgeRouter, type GraphNode } from "@langchain/langgraph";
 import { State } from "./state";
 import { model } from "./model";
 import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { getOffer, kbRetriverTool } from "./tools";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
+import { stdin, stdout } from "node:process";
 
 const marketingTools = [getOffer]
 const marketingToolNode = new ToolNode(marketingTools)
 
 const learningTools = [kbRetriverTool]
 const learningToolNode = new ToolNode(learningTools)
+
+const checkPointer = new MemorySaver()
 
 const frontDeskSupport: GraphNode<typeof State> = async (state) => {
   const SYSTEM_PROMPT = `You are frontline support staff for Coder's Gyan, an ed-tech company that helps software developers excel in their careers through practical webdevelopment and Generative AI courses.
@@ -165,18 +169,25 @@ const graph = new StateGraph(State)
     learningTools: 'learningTools',
     [END]: END
   })
-  .compile()
+  .compile({checkpointer: checkPointer})
 
 async function main() {
-    const stream = await graph.stream({
-        messages: new HumanMessage('which language the gen ai course is in ?')
-    })
+    const rl = readline.createInterface({input:process.stdin, output: process.stdout})
 
-    for await (const value of stream){
-        console.log('___step___')
-        console.log(value)
-        console.log('___step___')
+    while(true){
+        const userInput = await rl.question("you: ")
+
+        if(userInput == 'bye') break
+
+        const result = await graph.invoke({
+        messages: new HumanMessage(userInput)
+
+    }, {configurable: {thread_id: 1}})
+
+   console.log("Assistant: ", result.messages.at(-1)?.content)
     }
+
+    rl.close()
 }  
 
 main()
